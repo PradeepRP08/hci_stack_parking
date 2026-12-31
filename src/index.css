@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #f3f5f8;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f8fafc;
+  --color-ink: #0f172a;
+  --color-ink-soft: #475569;
+  --color-line: #dce2ea;
+  --color-cobalt: #1d4ed8;
+  --color-cobalt-dark: #1e40af;
+}
+
+:root {
+  color-scheme: light;
+  font-family: var(--font-sans);
+  background-color: #f3f5f8;
+  color: #0f172a;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: #f3f5f8;
+  background-image:
+    radial-gradient(circle at 0% 0%, rgba(29, 78, 216, 0.045), transparent 36%),
+    radial-gradient(circle at 100% 100%, rgba(5, 150, 105, 0.04), transparent 34%);
+}
+
+/* Blueprint subtle dot grid for architectural panels */
+.blueprint-grid {
+  background-color: #f8fafc;
+  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+/* Diagonal hatch for maintenance bays (color-blind redundant texture) */
+.hatch-maintenance {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #f1f5f9,
+    #f1f5f9 8px,
+    #e2e8f0 8px,
+    #e2e8f0 16px
+  );
+}
+
+/* High-contrast accessibility override */
+.hc-mode {
+  background-color: #09090b !important;
+  background-image: none !important;
+  color: #fafafa !important;
+}
+
+.hc-mode .hc-card {
+  background-color: #18181b !important;
+  border-color: #facc15 !important;
+  color: #fafafa !important;
+}
+
+.hc-mode .hc-subtle {
+  background-color: #09090b !important;
+  border-color: #71717a !important;
+  color: #e4e4e7 !important;
+}
+
+.hc-mode .hc-text-muted {
+  color: #d4d4d8 !important;
+}
+
+.hc-mode .hc-ink {
+  color: #ffffff !important;
+}
+
+/* Large touch targets mode */
+.large-targets button,
+.large-targets a,
+.large-targets input,
+.large-targets select {
+  min-height: 46px;
+}
+
+/* Smooth focus visibility for keyboard accessibility */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+/* Custom sleek scrollbar */
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Elevator cable motion */
+@keyframes pulse-rail {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+.animate-rail {
+  animation: pulse-rail 1s ease-in-out infinite;
+}
+
+/* Print stylesheet for gate pass receipt */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .printable-receipt,
+  .printable-receipt * {
+    visibility: visible;
+  }
+  .printable-receipt {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    box-shadow: none !important;
+    border: 1px solid #0f172a !important;
+  }
+}
