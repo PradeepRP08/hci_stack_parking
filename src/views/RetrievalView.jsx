@@ -1,21 +1,14 @@
 import React, { useState } from 'react';
-import {
-  CalendarClock,
-  Clock,
-  KeyRound,
-  LogIn,
-  LogOut,
-  Search,
-  Ticket,
-  AlertTriangle,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, Clock, FastForward, LogIn, LogOut, RotateCcw, Search, X } from 'lucide-react';
 import { useTower } from '../state/TowerStore';
 import {
   VEHICLE_CATALOG,
   computeParkingInvoice,
+  formatClockTime,
+  formatCountdown,
   formatCurrency,
-  formatDuration,
+  formatOffsetBadge,
+  formatTimer,
 } from '../core/towerRules';
 import { CarSilhouette } from '../ui/CarSilhouette';
 
@@ -30,6 +23,10 @@ export default function RetrievalView() {
     lift,
     pendingCheckout,
     setView,
+    nowMs,
+    simOffsetMs,
+    advanceTime,
+    resetSimTime,
   } = useTower();
 
   const [query, setQuery] = useState('');
@@ -49,227 +46,262 @@ export default function RetrievalView() {
     .concat(allReserved.slice(0, 1).map((b) => b.reservation.plate))
     .join(', ');
 
-  const confirmInvoice = confirmBay?.vehicle ? computeParkingInvoice(confirmBay.vehicle) : null;
-
-  const handlePrimaryAction = () => {
-    if (primaryOccupied) {
-      setConfirmBay(primaryOccupied);
-    } else if (primaryReserved) {
-      checkInReservation(primaryReserved.id);
-    }
-  };
+  const confirmInvoice = confirmBay?.vehicle ? computeParkingInvoice(confirmBay.vehicle, nowMs) : null;
+  const confirmSpec = confirmBay?.vehicle
+    ? VEHICLE_CATALOG[confirmBay.vehicle.type] || VEHICLE_CATALOG.sedan
+    : null;
 
   return (
     <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <span className="font-mono text-xs uppercase tracking-[0.18em] ink-muted">
+            Exit &amp; Live Billing Queue
+          </span>
+          <h1 className="mt-1 text-3xl sm:text-4xl font-semibold tracking-tight ink-1">
+            Retrieve Vehicle
+          </h1>
+        </div>
+        <span className="btn-ghost rounded-full px-3.5 py-1.5 font-mono text-xs ink-2 tabular">
+          {allOccupied.length} PARKED · {allReserved.length} BOOKED
+        </span>
+      </div>
+
+      {/* Live Clock & Time Jump Simulator */}
+      <section className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-3 font-mono text-sm tabular">
+          <span className="inline-flex items-center gap-2 font-semibold ink-1">
+            <Clock className="h-4 w-4 txt-occ" />
+            <span>{formatClockTime(nowMs)}</span>
+          </span>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] uppercase font-medium ${
+              simOffsetMs > 0 ? 'state-reserved' : 'state-open'
+            }`}
+          >
+            {simOffsetMs > 0 ? `Simulated ${formatOffsetBadge(simOffsetMs)}` : 'Live Real-Time'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 inline-flex items-center gap-1 font-mono text-[11px] uppercase ink-dim">
+            <FastForward className="h-3.5 w-3.5" /> Test Duration
+          </span>
+          {[
+            { label: '+15m', ms: 15 * 60 * 1000 },
+            { label: '+1h', ms: 60 * 60 * 1000 },
+            { label: '+3h', ms: 3 * 60 * 60 * 1000 },
+          ].map((btn) => (
+            <button
+              key={btn.label}
+              type="button"
+              onClick={() => advanceTime(btn.ms)}
+              className="btn-ghost rounded-lg px-2.5 py-1.5 font-mono text-xs font-semibold"
+            >
+              {btn.label}
+            </button>
+          ))}
+          {simOffsetMs > 0 && (
+            <button
+              type="button"
+              onClick={resetSimTime}
+              className="state-danger inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-mono text-xs font-semibold"
+            >
+              <RotateCcw className="h-3 w-3" /> Reset
+            </button>
+          )}
+        </div>
+      </section>
+
       {pendingCheckout && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3.5 text-xs font-semibold text-amber-900">
+        <div className="state-occupied flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-4 text-sm">
           <span>
-            <strong className="font-mono">{pendingCheckout.vehicle.plate}</strong> is already waiting at Ground Bay G for payment.
+            <strong className="font-mono">{pendingCheckout.vehicle.plate}</strong> is docked at Ground Bay G awaiting payment.
           </span>
           <button
             type="button"
             onClick={() => setView('checkout')}
-            className="rounded-lg bg-amber-600 px-3 py-1.5 font-bold text-white hover:bg-amber-700"
+            className="cta-solid rounded-xl px-4 py-2 text-xs font-semibold"
           >
-            Go to Checkout
+            Checkout
           </button>
         </div>
       )}
 
-      {/* Search + Quick-Tap Chips + Direct Action Card */}
-      <div className="space-y-3.5 rounded-2xl border border-slate-200 bg-white p-5 hc-card">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label htmlFor="retrieve-search" className="text-xs font-bold text-slate-700 hc-text-muted">
-            Search by license plate, bay ID, owner, or ticket number (includes reservations)
-          </label>
-          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 font-mono text-[11px] font-bold text-blue-800">
-            {allOccupied.length} Parked · {allReserved.length} Booked
-          </span>
+      <section className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap gap-2">
+          {allOccupied.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              onClick={() => setQuery(b.vehicle.plate)}
+              className={`rounded-xl border px-3 py-1.5 font-mono text-xs font-medium transition ${
+                qUpper === b.vehicle.plate
+                  ? 'border-[#4c7eff] bg-[#4c7eff] text-white'
+                  : 'btn-ghost'
+              }`}
+            >
+              {b.id} · {b.vehicle.plate}
+            </button>
+          ))}
+          {allReserved.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              onClick={() => setQuery(b.reservation.plate)}
+              className={`rounded-xl border px-3 py-1.5 font-mono text-xs font-medium transition ${
+                qUpper === b.reservation.plate
+                  ? 'border-amber-400 bg-amber-400 text-slate-950'
+                  : 'state-reserved'
+              }`}
+            >
+              {b.id} · {b.reservation.plate} (HOLD)
+            </button>
+          ))}
         </div>
 
-        {/* Quick-Tap Occupied & Reserved Chips */}
-        {(allOccupied.length > 0 || allReserved.length > 0) && (
-          <div className="flex flex-wrap gap-1.5">
-            {allOccupied.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => setQuery(b.vehicle.plate)}
-                className={`rounded-lg border px-2.5 py-1 font-mono text-[10px] font-bold transition ${
-                  qUpper === b.vehicle.plate
-                    ? 'border-blue-700 bg-blue-700 text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-400'
-                }`}
-              >
-                {b.id}: {b.vehicle.plate}
-              </button>
-            ))}
-            {allReserved.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => setQuery(b.reservation.plate)}
-                className={`rounded-lg border px-2.5 py-1 font-mono text-[10px] font-bold transition ${
-                  qUpper === b.reservation.plate
-                    ? 'border-amber-500 bg-amber-500 text-slate-950'
-                    : 'border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400'
-                }`}
-              >
-                {b.id}: {b.reservation.plate} (Booked)
-              </button>
-            ))}
-          </div>
-        )}
-
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 ink-dim" />
           <input
-            id="retrieve-search"
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="e.g., TN-38-KJ-4821, L2-A, L3-B, Harish, or SB-4112"
-            className="w-full rounded-xl border border-slate-300 bg-slate-50 py-3 pl-10 pr-4 font-mono text-sm font-semibold text-slate-900 placeholder:font-sans placeholder:font-normal focus:border-blue-600 focus:bg-white focus:outline-none"
+            placeholder="Search plate, bay ID, owner, or ticket number..."
+            className="glass-inset w-full rounded-2xl py-3.5 pl-11 pr-16 font-mono text-sm placeholder:font-sans focus:border-[#4c7eff] focus:outline-none"
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              className="absolute right-4 top-1/2 -translate-y-1/2 font-mono text-xs uppercase ink-muted hover:opacity-80"
+            >
+              Clear
+            </button>
+          )}
         </div>
 
-        {/* Live Match Preview */}
-        {qUpper && (
-          primaryOccupied ? (
-            <div className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs">
-              <span className="font-mono font-bold text-slate-900">
+        {qUpper &&
+          (primaryOccupied ? (
+            <div className="state-occupied flex items-center justify-between rounded-xl border px-4 py-3 text-sm">
+              <span className="font-mono font-semibold ink-1">
                 {primaryOccupied.id} · {primaryOccupied.vehicle.plate}
               </span>
-              <span className="font-bold text-blue-800">Occupied</span>
+              <span className="font-mono text-xs uppercase font-medium">Occupied</span>
             </div>
           ) : primaryReserved ? (
-            <div className="flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs">
-              <span className="font-mono font-bold text-amber-950">
+            <div className="state-reserved flex items-center justify-between rounded-xl border px-4 py-3 text-sm">
+              <span className="font-mono font-semibold">
                 {primaryReserved.id} · {primaryReserved.reservation.plate}
               </span>
-              <span className="font-bold text-amber-800">Reserved Booking</span>
+              <span className="font-mono text-xs uppercase font-medium">Reserved</span>
             </div>
           ) : (
-            <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="state-danger flex items-center gap-2 rounded-xl border px-4 py-3 text-sm">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
-                No parked car or booking found for “{query}”. Try{' '}
-                <strong className="font-mono">{suggestionText || 'L1-B'}</strong>.
+                No match for “{query}”. Try <strong className="font-mono">{suggestionText || 'L1-B'}</strong>.
               </span>
             </div>
-          )
-        )}
+          ))}
 
         <button
           type="button"
           disabled={emergencyLock || lift.running || (!primaryOccupied && !primaryReserved)}
-          onClick={handlePrimaryAction}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-3 text-xs font-extrabold text-white transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={() => {
+            if (primaryOccupied) setConfirmBay(primaryOccupied);
+            else if (primaryReserved) checkInReservation(primaryReserved.id);
+          }}
+          className="cta-solid w-full rounded-xl py-3.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-35"
         >
-          {primaryReserved ? <LogIn className="h-4 w-4" /> : <KeyRound className="h-4 w-4" />}
-          <span>
-            {primaryOccupied
-              ? `Retrieve Vehicle (${primaryOccupied.id})`
-              : primaryReserved
-                ? `Check-In Booking (${primaryReserved.id})`
-                : 'Select or Search a Vehicle Above'}
-          </span>
+          {primaryOccupied
+            ? `Retrieve Vehicle (${primaryOccupied.id})`
+            : primaryReserved
+              ? `Check-In Booking (${primaryReserved.id})`
+              : 'Select or Search a Vehicle Above'}
         </button>
-      </div>
+      </section>
 
-      {/* Matching Reservations List */}
       {reservedMatches.length > 0 && (
         <div className="space-y-2.5">
           {reservedMatches.map((bay) => (
             <div
               key={bay.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4"
+              className="state-reserved flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4"
             >
-              <div className="flex items-center gap-3">
-                <CalendarClock className="h-5 w-5 text-amber-700" />
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm font-extrabold text-amber-950">
-                      {bay.reservation.plate}
-                    </span>
-                    <span className="rounded bg-amber-200 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-950">
-                      {bay.id}
-                    </span>
-                  </div>
-                  <div className="text-xs text-amber-800">
-                    Booked by {bay.reservation.owner} · {bay.reservation.window}
-                  </div>
+              <div>
+                <div className="font-mono text-base font-semibold">
+                  {bay.reservation.plate} <span className="ml-2 text-xs opacity-80">{bay.id}</span>
+                </div>
+                <div className="text-sm opacity-85">
+                  {bay.reservation.owner} · {bay.reservation.window}
                 </div>
               </div>
               <button
                 type="button"
                 disabled={emergencyLock || lift.running}
                 onClick={() => checkInReservation(bay.id)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-35"
               >
-                <LogIn className="h-4 w-4" /> Check-In Now
+                <LogIn className="h-4 w-4" /> Check-In
               </button>
             </div>
           ))}
         </div>
       )}
 
-      {/* Results Grid */}
-      {results.length === 0 && reservedMatches.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center hc-card">
-          <p className="text-sm font-bold text-slate-700 hc-ink">No matching vehicles found in the tower.</p>
-          <p className="mt-1 text-xs text-slate-500">Try clearing the search query or check the Activity Log.</p>
-        </div>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {results.map((bay) => {
+      <div className="grid gap-3">
+        {results.length === 0 && reservedMatches.length === 0 ? (
+          <div className="glass-panel rounded-3xl p-12 text-center text-sm ink-muted">
+            No matching vehicles found.
+          </div>
+        ) : (
+          results.map((bay) => {
             const car = bay.vehicle;
             const spec = VEHICLE_CATALOG[car.type] || VEHICLE_CATALOG.sedan;
-            const invoice = computeParkingInvoice(car);
+            const invoice = computeParkingInvoice(car, nowMs);
             return (
               <div
                 key={bay.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-blue-300 hc-card"
+                className="glass-panel glass-hover grid gap-4 rounded-2xl p-5 md:grid-cols-[120px_1fr_auto] md:items-center"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="rounded-lg bg-slate-900 px-2.5 py-1 font-mono text-xs font-extrabold text-white">
-                          {bay.id}
-                        </span>
-                        <span className="text-xs font-semibold text-slate-500">{spec.name}</span>
-                      </div>
-                      <div className="mt-2 font-mono text-xl font-extrabold tracking-wider text-slate-900 hc-ink">
-                        {car.plate}
-                      </div>
-                      <div className="text-xs text-slate-500">Driver: {car.owner}</div>
-                    </div>
-                    <CarSilhouette type={car.type} className="h-10 w-20 shrink-0" />
-                  </div>
+                <div className="flex items-center gap-3 md:flex-col md:items-start md:gap-1.5">
+                  <span className="state-occupied rounded-lg border px-2.5 py-0.5 font-mono text-xs font-semibold">
+                    {bay.id}
+                  </span>
+                  <CarSilhouette type={car.type} className="h-8 w-20 shrink-0" />
+                </div>
 
-                  <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-center font-mono hc-subtle">
-                    <div>
-                      <div className="flex items-center justify-center gap-1 text-[9px] uppercase text-slate-400">
-                        <Clock className="h-2.5 w-2.5" /> Stay
-                      </div>
-                      <div className="mt-0.5 text-xs font-bold text-slate-900 hc-ink">
-                        {formatDuration(invoice.minutes)}
-                      </div>
+                <div className="grid gap-3 sm:grid-cols-3 sm:items-center tabular">
+                  <div>
+                    <div className="font-mono text-lg font-semibold tracking-wider ink-1">
+                      {car.plate}
                     </div>
-                    <div>
-                      <div className="flex items-center justify-center gap-1 text-[9px] uppercase text-slate-400">
-                        <Ticket className="h-2.5 w-2.5" /> Ticket
-                      </div>
-                      <div className="mt-0.5 text-xs font-bold text-slate-900 hc-ink">
-                        {car.ticketId || '—'}
-                      </div>
+                    <div className="text-xs ink-muted">
+                      {car.owner} · {spec.name}
                     </div>
-                    <div>
-                      <div className="text-[9px] uppercase text-slate-400">Est. Total</div>
-                      <div className="mt-0.5 text-xs font-extrabold text-emerald-700">
-                        {formatCurrency(invoice.total)}
-                      </div>
+                    <div className="mt-0.5 font-mono text-[11px] ink-dim">
+                      In: {formatClockTime(car.parkedAt)}
+                    </div>
+                  </div>
+                  <div className="font-mono">
+                    <div className="flex items-center gap-1 text-[11px] uppercase ink-dim">
+                      <Clock className="h-3 w-3 txt-occ" /> Live Time Parked
+                    </div>
+                    <div className="mt-0.5 text-base font-semibold ink-1">
+                      {formatTimer(invoice.elapsedMs)}
+                    </div>
+                    <div className="text-[11px] ink-dim">
+                      {invoice.billableHours}h slab · next +{formatCurrency(spec.hourlyRate)} in {formatCountdown(invoice.nextSlabSec)}
+                    </div>
+                  </div>
+                  <div className="font-mono">
+                    <div className="text-[11px] uppercase ink-dim">Live Bill (incl. GST)</div>
+                    <div className="mt-0.5 text-2xl font-semibold txt-open">
+                      {formatCurrency(invoice.total)}
+                    </div>
+                    <div className="text-[11px] ink-dim">
+                      Base {formatCurrency(invoice.baseFee)} + Time {formatCurrency(invoice.extraTimeFee)}
+                      {invoice.evFee > 0 ? ` + EV ${formatCurrency(invoice.evFee)}` : ''}
                     </div>
                   </div>
                 </div>
@@ -278,71 +310,72 @@ export default function RetrievalView() {
                   type="button"
                   disabled={emergencyLock || lift.running}
                   onClick={() => setConfirmBay(bay)}
-                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-2.5 text-xs font-extrabold text-white transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-45"
+                  className="btn-ghost inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-35 shrink-0"
                 >
-                  <LogOut className="h-4 w-4" /> Dispatch Retrieval to Bay G
+                  <LogOut className="h-4 w-4" /> Dispatch Exit
                 </button>
               </div>
             );
-          })}
-        </div>
-      )}
+          })
+        )}
+      </div>
 
-      {/* Confirmation Modal (Error Prevention) */}
       {confirmBay && confirmBay.vehicle && confirmInvoice && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="confirm-retrieve-title"
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl hc-card">
+          <div className="glass-panel w-full max-w-md rounded-3xl p-6 space-y-5">
             <div className="flex items-start justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
-                  <AlertTriangle className="h-5 w-5" />
-                </div>
-                <div>
-                  <h2 id="confirm-retrieve-title" className="text-base font-extrabold text-slate-900 hc-ink">
-                    Confirm Retrieval
-                  </h2>
-                  <p className="text-xs text-slate-500">This will dispatch the lift immediately.</p>
-                </div>
+              <div>
+                <span className="font-mono text-xs uppercase tracking-wider txt-occ">
+                  Confirm Dispatch
+                </span>
+                <h2 className="mt-1 text-xl font-semibold ink-1">
+                  Retrieve {confirmBay.vehicle.plate}
+                </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setConfirmBay(null)}
-                aria-label="Cancel dialog"
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                className="btn-ghost rounded-lg p-1.5"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mt-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs hc-subtle">
+            <div className="glass-inset space-y-2.5 rounded-2xl p-4 font-mono text-sm tabular">
               <div className="flex justify-between">
-                <span className="text-slate-500">Vehicle</span>
-                <span className="font-bold text-slate-900 hc-ink">{confirmBay.vehicle.plate}</span>
+                <span className="ink-muted">Route</span>
+                <span className="ink-1 font-medium">{confirmBay.id} → Dock G</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">From Bay</span>
-                <span className="font-bold text-blue-700">{confirmBay.id} → Ground G</span>
+                <span className="ink-muted">Parked Time</span>
+                <span className="ink-1 font-semibold">{formatTimer(confirmInvoice.elapsedMs)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Duration</span>
-                <span className="font-bold text-slate-900 hc-ink">{formatDuration(confirmInvoice.minutes)}</span>
+                <span className="ink-muted">Billable Slab</span>
+                <span className="ink-1 font-medium">{confirmInvoice.billableHours} hr ({confirmSpec?.name})</span>
               </div>
-              <div className="flex justify-between border-t border-slate-200 pt-2 text-sm">
-                <span className="font-sans font-bold text-slate-900 hc-ink">Estimated Due</span>
-                <span className="font-extrabold text-emerald-700">{formatCurrency(confirmInvoice.total)}</span>
+              <div className="flex justify-between text-xs ink-dim">
+                <span>Base + Extra{confirmInvoice.evFee > 0 ? ' + EV' : ''} + 18% GST</span>
+                <span>
+                  {formatCurrency(confirmInvoice.baseFee)} + {formatCurrency(confirmInvoice.extraTimeFee)}
+                  {confirmInvoice.evFee > 0 ? ` + ${formatCurrency(confirmInvoice.evFee)}` : ''} + {formatCurrency(confirmInvoice.gst)}
+                </span>
+              </div>
+              <div className="hairline-t flex justify-between pt-3 text-base font-semibold">
+                <span className="ink-1">Total Payable</span>
+                <span className="txt-open">{formatCurrency(confirmInvoice.total)}</span>
               </div>
             </div>
 
-            <div className="mt-5 flex gap-2.5">
+            <div className="flex gap-2.5">
               <button
                 type="button"
                 onClick={() => setConfirmBay(null)}
-                className="flex-1 rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                className="btn-ghost flex-1 rounded-xl py-2.5 text-sm font-semibold"
               >
                 Cancel
               </button>
@@ -353,9 +386,9 @@ export default function RetrievalView() {
                   setConfirmBay(null);
                   dispatchRetrieve(id);
                 }}
-                className="flex-1 rounded-xl bg-blue-700 py-2.5 text-xs font-extrabold text-white hover:bg-blue-800"
+                className="cta-solid flex-1 rounded-xl py-2.5 text-sm font-semibold"
               >
-                Yes, Retrieve Car
+                Confirm Dispatch
               </button>
             </div>
           </div>

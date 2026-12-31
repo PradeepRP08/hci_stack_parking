@@ -129,7 +129,9 @@ export function chooseBestBay(bays, vehicleType, dimensions = null) {
 export function computeParkingInvoice(vehicle, nowTimestamp = Date.now()) {
   if (!vehicle) {
     return {
-      minutes: 30,
+      elapsedMs: 0,
+      totalSeconds: 0,
+      minutes: 0,
       billableHours: 1,
       baseFee: 40,
       extraTimeFee: 0,
@@ -137,20 +139,28 @@ export function computeParkingInvoice(vehicle, nowTimestamp = Date.now()) {
       subtotal: 40,
       gst: 7,
       total: 47,
+      nextSlabSec: 3600,
+      parkedAt: nowTimestamp,
+      exitAt: nowTimestamp,
     };
   }
   const spec = VEHICLE_CATALOG[vehicle.type] || VEHICLE_CATALOG.sedan;
-  const elapsedMs = Math.max(15 * 60 * 1000, nowTimestamp - vehicle.parkedAt);
-  const minutes = Math.round(elapsedMs / 60000);
-  const billableHours = Math.max(1, Math.ceil(minutes / 60));
+  const elapsedMs = Math.max(0, nowTimestamp - vehicle.parkedAt);
+  const totalSeconds = Math.floor(elapsedMs / 1000);
+  const minutes = Math.floor(elapsedMs / 60000);
+  const billableHours = Math.max(1, Math.ceil(Math.max(1, elapsedMs) / 3600000));
   const baseFee = spec.baseFee;
   const extraTimeFee = (billableHours - 1) * spec.hourlyRate;
   const evFee = vehicle.type === 'ev' ? spec.evChargeFee : 0;
   const subtotal = baseFee + extraTimeFee + evFee;
   const gst = Math.round(subtotal * 0.18);
   const total = subtotal + gst;
+  const nextSlabMs = billableHours * 3600000 - elapsedMs;
+  const nextSlabSec = Math.max(0, Math.ceil(nextSlabMs / 1000));
 
   return {
+    elapsedMs,
+    totalSeconds,
     minutes,
     billableHours,
     baseFee,
@@ -159,11 +169,68 @@ export function computeParkingInvoice(vehicle, nowTimestamp = Date.now()) {
     subtotal,
     gst,
     total,
+    nextSlabSec,
+    parkedAt: vehicle.parkedAt,
+    exitAt: nowTimestamp,
   };
 }
 
+export function estimateParkingCost(vehicleType, hours = 1) {
+  const spec = VEHICLE_CATALOG[vehicleType] || VEHICLE_CATALOG.sedan;
+  const billableHours = Math.max(1, Math.round(Number(hours) || 1));
+  const baseFee = spec.baseFee;
+  const extraTimeFee = (billableHours - 1) * spec.hourlyRate;
+  const evFee = vehicleType === 'ev' ? spec.evChargeFee : 0;
+  const subtotal = baseFee + extraTimeFee + evFee;
+  const gst = Math.round(subtotal * 0.18);
+  return {
+    billableHours,
+    baseFee,
+    extraTimeFee,
+    evFee,
+    subtotal,
+    gst,
+    total: subtotal + gst,
+  };
+}
+
+export function formatTimer(elapsedMs) {
+  const totalSec = Math.max(0, Math.floor(elapsedMs / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+}
+
+export function formatCountdown(totalSeconds) {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatClockTime(timestampMs) {
+  return new Date(timestampMs).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+export function formatOffsetBadge(offsetMs) {
+  const totalMin = Math.round(offsetMs / 60000);
+  if (totalMin <= 0) return '';
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h === 0) return `+${m}m`;
+  if (m === 0) return `+${h}h`;
+  return `+${h}h ${m}m`;
+}
+
 export function formatDuration(totalMinutes) {
-  const mins = Math.max(1, Math.round(totalMinutes));
+  const mins = Math.max(0, Math.floor(totalMinutes));
+  if (mins === 0) return '<1m';
   const hrs = Math.floor(mins / 60);
   const rem = mins % 60;
   if (hrs === 0) return `${rem}m`;

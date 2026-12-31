@@ -62,15 +62,45 @@ export function TowerProvider({ children }) {
   const [heldInTransit, setHeldInTransit] = useState(null);
 
   // Accessibility & HCI feedback preferences
+  const [realNow, setRealNow] = useState(() => Date.now());
+  const [simOffsetMs, setSimOffsetMs] = useState(0);
+  const nowMs = realNow + simOffsetMs;
+
+  const [theme, setTheme] = useState(() => {
+    if (typeof window === 'undefined') return 'dark';
+    return window.localStorage.getItem('skybay-theme') === 'light' ? 'light' : 'dark';
+  });
   const [soundOn, setSoundOn] = useState(true);
   const [voiceOn, setVoiceOn] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [largeTargets, setLargeTargets] = useState(false);
   const [notice, setNotice] = useState(null);
 
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    root.classList.toggle('theme-light', theme === 'light');
+    root.classList.toggle('hc-mode', highContrast);
+    root.style.colorScheme = highContrast ? 'dark' : theme;
+    try {
+      window.localStorage.setItem('skybay-theme', theme);
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }, [theme, highContrast]);
+
   const timerRef = useRef(null);
   const noticeTimerRef = useRef(null);
   const liveRef = useRef({});
+
+  useEffect(() => {
+    const id = setInterval(() => setRealNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   liveRef.current = {
     bays,
@@ -81,6 +111,7 @@ export function TowerProvider({ children }) {
     role: session.role,
     pendingCheckout,
     heldInTransit,
+    nowMs,
   };
 
   const stopTimer = useCallback(() => {
@@ -95,6 +126,35 @@ export function TowerProvider({ children }) {
     setNotice({ id: Date.now(), message, tone });
     noticeTimerRef.current = setTimeout(() => setNotice(null), 4000);
   }, []);
+
+  const advanceTime = useCallback(
+    (deltaMs) => {
+      const nextReal = Date.now();
+      setRealNow(nextReal);
+      setSimOffsetMs((prev) => {
+        const nextOffset = Math.max(0, prev + deltaMs);
+        const targetNow = nextReal + nextOffset;
+        setPendingCheckout((curr) =>
+          curr ? { ...curr, invoice: computeParkingInvoice(curr.vehicle, targetNow) } : null
+        );
+        return nextOffset;
+      });
+      const mins = Math.round(deltaMs / 60000);
+      const label = mins >= 60 ? `${mins / 60} hour${mins >= 120 ? 's' : ''}` : `${mins} min`;
+      notify(`Clock advanced by +${label}. Prices recalculated live.`, 'info');
+    },
+    [notify]
+  );
+
+  const resetSimTime = useCallback(() => {
+    const nextReal = Date.now();
+    setRealNow(nextReal);
+    setSimOffsetMs(0);
+    setPendingCheckout((curr) =>
+      curr ? { ...curr, invoice: computeParkingInvoice(curr.vehicle, nextReal) } : null
+    );
+    notify('Clock synced back to real time.', 'info');
+  }, [notify]);
 
   const recordEvent = useCallback((item) => {
     setActivityLog((prev) => [
@@ -142,7 +202,7 @@ export function TowerProvider({ children }) {
         userName: role === 'operator' ? 'Tower Engineer' : 'Guest Driver',
       }));
       playChime('motion', liveRef.current.soundOn);
-      notify(`Switched workspace to ${role === 'operator' ? 'Tower Operator' : 'Driver Kiosk'} mode.`, 'info');
+      notify(`Switched workspace to ${role === 'operator' ? 'Tower Operator' : 'Driver'} mode.`, 'info');
       setView('overview');
     },
     [notify]
@@ -241,7 +301,7 @@ export function TowerProvider({ children }) {
         heightM: dims.heightM,
         lengthM: dims.lengthM,
         weightKg: dims.weightKg,
-        parkedAt: Date.now(),
+        parkedAt: liveRef.current.nowMs,
         ticketId,
       };
 
@@ -347,7 +407,7 @@ export function TowerProvider({ children }) {
     (payload, explicitBayId = null) => {
       if (liveRef.current.role !== 'driver') {
         playChime('warning', liveRef.current.soundOn);
-        notify('Switch to Driver Kiosk mode to check in a walk-in vehicle.', 'warning');
+        notify('Switch to Driver mode to check in a walk-in vehicle.', 'warning');
         return false;
       }
       return runParkSequence(payload, explicitBayId);
@@ -448,7 +508,7 @@ export function TowerProvider({ children }) {
             }));
           } else {
             stopTimer();
-            const invoice = computeParkingInvoice(car);
+            const invoice = computeParkingInvoice(car, liveRef.current.nowMs);
             setPendingCheckout({ vehicle: car, fromBayId: bay.id, invoice });
             setLift({
               running: false,
@@ -720,7 +780,7 @@ export function TowerProvider({ children }) {
     (bayId, info) => {
       if (liveRef.current.role !== 'driver') {
         playChime('warning', liveRef.current.soundOn);
-        notify('Switch to Driver Kiosk mode to reserve bays.', 'warning');
+        notify('Switch to Driver mode to reserve bays.', 'warning');
         return false;
       }
       const bay = liveRef.current.bays.find((b) => b.id === bayId);
@@ -799,7 +859,7 @@ export function TowerProvider({ children }) {
   const settleInvoice = useCallback(
     (method = 'UPI') => {
       if (liveRef.current.role !== 'driver') {
-        notify('Checkout payments are handled in Driver Kiosk mode.', 'warning');
+        notify('Checkout payments are handled in Driver mode.', 'warning');
         return;
       }
       const current = liveRef.current.pendingCheckout;
@@ -929,6 +989,7 @@ export function TowerProvider({ children }) {
     setLastReceipt(null);
     setHeldInTransit(null);
     setEmergencyLock(false);
+    setSimOffsetMs(0);
     setRevenueToday(1840);
     setLift({
       running: false,
@@ -972,6 +1033,13 @@ export function TowerProvider({ children }) {
     emergencyLock,
     heldInTransit,
     lift,
+    nowMs,
+    simOffsetMs,
+    advanceTime,
+    resetSimTime,
+    theme,
+    setTheme,
+    toggleTheme,
     soundOn,
     setSoundOn,
     voiceOn,

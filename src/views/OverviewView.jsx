@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   ArrowUpDown,
-  CreditCard,
+  ArrowUpRight,
+  Clock,
   Grid,
   IndianRupee,
   LogOut,
@@ -11,13 +13,45 @@ import {
   ShieldAlert,
   Ticket,
   Zap,
-  AlertTriangle,
-  CarFront,
-  Wrench,
 } from 'lucide-react';
 import { useTower } from '../state/TowerStore';
-import { formatCurrency } from '../core/towerRules';
-import { StatusBadge } from '../ui/StatusBadge';
+import { computeParkingInvoice, formatCurrency, formatTimer } from '../core/towerRules';
+
+function CapacityRing({ open, total, occupancyPct }) {
+  const radius = 58;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference * (1 - occupancyPct / 100);
+
+  return (
+    <div className="relative flex h-40 w-40 shrink-0 items-center justify-center">
+      <svg viewBox="0 0 144 144" className="h-full w-full -rotate-90">
+        <defs>
+          <linearGradient id="capGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#4c7eff" />
+            <stop offset="100%" stopColor="#0ea5e9" />
+          </linearGradient>
+        </defs>
+        <circle cx="72" cy="72" r={radius} fill="none" stroke="var(--ring-track)" strokeWidth="10" />
+        <circle
+          cx="72"
+          cy="72"
+          r={radius}
+          fill="none"
+          stroke="url(#capGrad)"
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          style={{ transition: 'stroke-dashoffset 600ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+        />
+      </svg>
+      <div className="absolute text-center tabular">
+        <div className="text-4xl font-semibold tracking-tight ink-1 leading-none">{open}</div>
+        <div className="mt-1 font-mono text-xs ink-muted">of {total} open</div>
+      </div>
+    </div>
+  );
+}
 
 export default function OverviewView() {
   const {
@@ -31,6 +65,7 @@ export default function OverviewView() {
     emergencyLock,
     lift,
     bays,
+    nowMs,
     jogLift,
     searchOccupied,
     searchReserved,
@@ -40,141 +75,192 @@ export default function OverviewView() {
 
   const [quickQuery, setQuickQuery] = useState('');
   const isOperator = session.role === 'operator';
-  const recentLogs = activityLog.slice(0, 5);
+  const recentLogs = activityLog.slice(0, 6);
   const suvTotal = bays.filter((b) => b.supportsSuv).length;
   const evTotal = bays.filter((b) => b.hasEvCharger).length;
   const quickOccupied = quickQuery.trim() ? searchOccupied(quickQuery) : [];
   const quickReserved = quickQuery.trim() ? searchReserved(quickQuery) : [];
 
+  const cards = isOperator
+    ? [
+        { id: 'shaft', title: 'Lift Shaft Control', sub: 'Jog, step, halt & relocate cars', icon: ArrowUpDown, accent: 'txt-occ' },
+        { id: 'bays', title: 'Bay Matrix & Locks', sub: `${metrics.maintenance} locked · 18 bays`, icon: Grid, accent: 'txt-ev' },
+        { id: 'retrieve', title: 'Dispatch Exit', sub: `${metrics.occupied} active vehicles`, icon: LogOut, accent: 'txt-open' },
+        { id: 'safety', title: 'Safety Diagnostics', sub: emergencyLock ? 'E-Stop active' : '185 BAR nominal', icon: ShieldAlert, accent: 'txt-danger' },
+      ]
+    : [
+        { id: 'checkin', title: 'Check-In Vehicle', sub: 'Auto-size & optimal bay pick', icon: PlusCircle, accent: 'txt-occ' },
+        { id: 'bays', title: 'Browse & Reserve', sub: `${metrics.openSuv} SUV · ${metrics.openEv} EV open`, icon: Grid, accent: 'txt-ev' },
+        { id: 'retrieve', title: 'Retrieve / Exit', sub: 'Fee preview & instant lift', icon: LogOut, accent: 'txt-open' },
+        { id: 'shaft', title: 'Live Lift View', sub: lift.running ? 'Moving now' : 'Carrier at Dock G', icon: ArrowUpDown, accent: 'txt-res' },
+      ];
+
   return (
-    <div className="space-y-6">
-      {/* Contextual alert strip */}
+    <div className="space-y-5">
+      {/* Contextual Alert Banners */}
       {emergencyLock && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-red-300 bg-red-50 px-5 py-4">
+        <div className="state-danger flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-4 backdrop-blur-xl">
           <div className="flex items-center gap-3">
-            <AlertTriangle className="h-5 w-5 text-red-600" />
+            <AlertTriangle className="h-5 w-5 shrink-0" />
             <div>
-              <div className="text-sm font-extrabold text-red-900">Emergency Stop Interlock Active</div>
-              <p className="text-xs text-red-700">
-                All automated and manual carrier drives are suspended until a Tower Operator clears the lock.
-              </p>
+              <div className="text-[15px] font-semibold ink-1">Emergency Stop Interlock Engaged</div>
+              <p className="text-sm opacity-90">All hoist drives are locked until an Operator clears the circuit.</p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setView('safety')}
-            className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+            className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500"
           >
-            Open Safety Console
+            Open Safety
           </button>
         </div>
       )}
 
-      {/* Pending Exit Checkout Banner for Driver */}
       {!isOperator && pendingCheckout && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4">
-          <div className="flex items-center gap-3">
-            <CreditCard className="h-5 w-5 text-amber-700" />
-            <div>
-              <div className="text-sm font-extrabold text-amber-950">
-                Vehicle {pendingCheckout.vehicle.plate} is waiting at Ground Bay G
-              </div>
-              <p className="text-xs text-amber-800">
-                Total due {formatCurrency(pendingCheckout.invoice.total)} (incl. 18% GST). Pay to lift exit barrier.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setView('checkout')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700"
-          >
-            Pay Now <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* KPI Metrics Row */}
-      <div className={`grid grid-cols-2 gap-4 ${isOperator ? 'lg:grid-cols-4' : 'lg:grid-cols-4'}`}>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 hc-card">
-          <div className="text-xs font-semibold text-slate-500 hc-text-muted">Available Bays</div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-3xl font-extrabold text-emerald-700">{metrics.open}</span>
-            <span className="font-mono text-xs text-slate-400">/ {metrics.total}</span>
-          </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-            <div
-              className="h-full rounded-full bg-emerald-500"
-              style={{ width: `${(metrics.open / metrics.total) * 100}%` }}
-            />
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 hc-card">
-          <div className="text-xs font-semibold text-slate-500 hc-text-muted">SUV-Ready Open</div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-3xl font-extrabold text-slate-900 hc-ink">{metrics.openSuv}</span>
-            <span className="font-mono text-xs text-slate-400">of {suvTotal} (L1–L3)</span>
-          </div>
-          <p className="mt-2 text-[11px] text-slate-500">2.05m ceiling · 2500kg</p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 hc-card">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 hc-text-muted">
-            <span>EV Chargers Open</span>
-            <Zap className="h-3.5 w-3.5 text-indigo-600" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-3xl font-extrabold text-indigo-700">{metrics.openEv}</span>
-            <span className="font-mono text-xs text-slate-400">of {evTotal} (Bay C)</span>
-          </div>
-          <p className="mt-2 text-[11px] text-slate-500">Auto-assigned for EVs</p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 hc-card">
-          {isOperator ? (
-            <>
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-500 hc-text-muted">
-                <span>Revenue Today</span>
-                <IndianRupee className="h-3.5 w-3.5 text-blue-700" />
-              </div>
-              <div className="mt-2 font-mono text-3xl font-extrabold text-slate-900 hc-ink">
-                {formatCurrency(revenueToday)}
-              </div>
-              <p className="mt-2 text-[11px] text-slate-500">{metrics.occupancyRate}% occupancy right now</p>
-            </>
-          ) : (
-            <>
-              <div className="text-xs font-semibold text-slate-500 hc-text-muted">Carrier Position</div>
-              <div className="mt-2 font-mono text-3xl font-extrabold text-blue-700">
-                {lift.currentLevel === 0 ? 'BAY G' : `LVL ${lift.currentLevel}`}
-              </div>
-              <p className="mt-2 truncate text-[11px] text-slate-500">
-                {lift.running ? 'Moving now' : 'Standing by'}
-              </p>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Quick Vehicle Locator */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 hc-card">
-        <div className="flex items-center justify-between gap-2">
+        <div className="state-occupied flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-4 backdrop-blur-xl">
           <div>
-            <h2 className="text-sm font-extrabold text-slate-900 hc-ink flex items-center gap-2">
-              <Search className="h-4 w-4 text-blue-700" />
-              Quick Vehicle Locator
-            </h2>
-            <p className="text-xs text-slate-500 hc-text-muted">
-              Instant lookup across parked vehicles and active reservations
+            <div className="text-[15px] font-semibold ink-1">
+              <span className="font-mono">{pendingCheckout.vehicle.plate}</span> is ready at Ground Dock G
+            </div>
+            <p className="text-sm opacity-90">
+              Pay {formatCurrency(pendingCheckout.invoice.total)} (incl. 18% GST) to open exit barrier.
             </p>
           </div>
           <button
             type="button"
-            onClick={() => setView('retrieve')}
-            className="text-xs font-bold text-blue-700 hover:underline shrink-0"
+            onClick={() => setView('checkout')}
+            className="cta-solid inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold"
           >
-            All Active ({metrics.occupied}) →
+            Settle Bill <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Bento Hero Row */}
+      <div className="grid gap-4 lg:grid-cols-12 items-stretch">
+        <section className="glass-panel rounded-3xl p-6 sm:p-8 lg:col-span-7 flex flex-col justify-between gap-6">
+          <div className="flex flex-wrap items-center justify-between gap-6">
+            <div>
+              <span className="font-mono text-xs uppercase tracking-[0.18em] ink-muted">
+                {isOperator ? 'Operations Desk · Tower A1' : 'Driver Terminal · Tower A1'}
+              </span>
+              <h1 className="mt-2 text-3xl sm:text-4xl font-semibold tracking-tight ink-1">
+                {metrics.occupancyRate}% tower utilization
+              </h1>
+              <p className="mt-2 text-[15px] ink-muted">
+                {metrics.occupied} parked, {metrics.reserved} reserved, {metrics.maintenance} locked for service.
+              </p>
+
+              <div className="mt-6 flex flex-wrap gap-2.5">
+                {isOperator ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={emergencyLock}
+                      onClick={() => jogLift('home')}
+                      className="cta-solid rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-40"
+                    >
+                      Home Carrier G
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setView('shaft')}
+                      className="btn-ghost rounded-xl px-5 py-2.5 text-sm font-semibold"
+                    >
+                      Open Hoist Console
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setView('checkin')}
+                      className="cta-solid inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold"
+                    >
+                      Check-In Vehicle <ArrowRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setView('retrieve')}
+                      className="btn-ghost rounded-xl px-5 py-2.5 text-sm font-semibold"
+                    >
+                      Retrieve Car
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <CapacityRing open={metrics.open} total={metrics.total} occupancyPct={metrics.occupancyRate} />
+          </div>
+        </section>
+
+        {/* Right KPI Mini-Grid */}
+        <div className="grid grid-cols-2 gap-4 lg:col-span-5">
+          <div className="glass-panel rounded-3xl p-5 flex flex-col justify-between tabular">
+            <span className="font-mono text-xs uppercase tracking-wider ink-muted">SUV Bays (L1–L3)</span>
+            <div className="mt-3">
+              <div className="text-3xl font-semibold ink-1">{metrics.openSuv}</div>
+              <div className="mt-1 text-xs ink-muted">of {suvTotal} · 2.05m ceiling</div>
+            </div>
+            <div className="mt-3 h-2 w-full rounded-full overflow-hidden" style={{ backgroundColor: 'var(--ring-track)' }}>
+              <div className="h-full rounded-full bg-amber-400" style={{ width: `${(metrics.openSuv / suvTotal) * 100}%` }} />
+            </div>
+          </div>
+
+          <div className="glass-panel rounded-3xl p-5 flex flex-col justify-between tabular">
+            <span className="flex items-center justify-between font-mono text-xs uppercase tracking-wider ink-muted">
+              <span>EV Bays</span>
+              <Zap className="h-4 w-4 txt-ev" />
+            </span>
+            <div className="mt-3">
+              <div className="text-3xl font-semibold txt-ev">{metrics.openEv}</div>
+              <div className="mt-1 text-xs ink-muted">of {evTotal} · Bay C chargers</div>
+            </div>
+            <div className="mt-3 h-2 w-full rounded-full overflow-hidden" style={{ backgroundColor: 'var(--ring-track)' }}>
+              <div className="h-full rounded-full bg-sky-500" style={{ width: `${(metrics.openEv / evTotal) * 100}%` }} />
+            </div>
+          </div>
+
+          <div className="glass-panel rounded-3xl p-5 flex flex-col justify-between tabular">
+            <span className="font-mono text-xs uppercase tracking-wider ink-muted">Carrier Level</span>
+            <div className="mt-3 font-mono text-2xl font-semibold txt-occ">
+              {lift.currentLevel === 0 ? 'DOCK G' : `LEVEL ${lift.currentLevel}`}
+            </div>
+            <div className="mt-1 text-xs ink-muted truncate">
+              {lift.running ? 'In transit' : 'Standing by'}
+            </div>
+          </div>
+
+          <div className="glass-panel rounded-3xl p-5 flex flex-col justify-between tabular">
+            <span className="flex items-center justify-between font-mono text-xs uppercase tracking-wider ink-muted">
+              <span>{isOperator ? 'Revenue' : 'Base Rate'}</span>
+              <IndianRupee className="h-4 w-4 txt-open" />
+            </span>
+            <div className="mt-3 font-mono text-2xl font-semibold ink-1">
+              {isOperator ? formatCurrency(revenueToday) : '₹40'}
+            </div>
+            <div className="mt-1 text-xs ink-muted">
+              {isOperator ? 'Collected today' : 'First hour + GST'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Quick Locator Bar */}
+      <section className="glass-panel rounded-3xl p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2 text-sm font-medium ink-1">
+            <Search className="h-4 w-4 txt-occ" />
+            <span>Quick Vehicle &amp; Booking Locator</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setView('retrieve')}
+            className="font-mono text-xs txt-occ hover:underline"
+          >
+            All active ({metrics.occupied}) →
           </button>
         </div>
 
@@ -182,35 +268,33 @@ export default function OverviewView() {
           type="text"
           value={quickQuery}
           onChange={(e) => setQuickQuery(e.target.value)}
-          placeholder="Search plate, bay ID, owner, or ticket (e.g., TN-38-KJ-4821, L2-A, SB-4112)..."
-          className="mt-3 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 font-mono text-xs font-semibold text-slate-900 placeholder:font-sans placeholder:font-normal focus:border-blue-600 focus:bg-white focus:outline-none"
+          placeholder="Search license plate, bay ID (L2-A), owner, or ticket number..."
+          className="glass-inset w-full rounded-xl px-4 py-3.5 font-mono text-sm placeholder:font-sans focus:border-[#4c7eff] focus:outline-none"
         />
 
         {quickQuery.trim() && (
           <div className="mt-3 space-y-2">
             {quickOccupied.length === 0 && quickReserved.length === 0 ? (
-              <p className="text-xs text-slate-500">No parked vehicle or reservation matches “{quickQuery}”.</p>
+              <p className="px-1 text-sm ink-muted">No match found for “{quickQuery}”.</p>
             ) : (
               <>
                 {quickOccupied.map((bay) => (
                   <div
                     key={bay.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 hc-subtle"
+                    className="btn-ghost flex items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm"
                   >
-                    <div className="min-w-0">
-                      <span className="font-mono text-xs font-extrabold text-slate-900 hc-ink">
-                        {bay.vehicle.plate}
-                      </span>
-                      <span className="ml-2 rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="state-occupied rounded-lg border px-2.5 py-0.5 font-mono text-xs font-semibold">
                         {bay.id}
                       </span>
-                      <span className="ml-2 hidden text-xs text-slate-500 sm:inline">{bay.vehicle.owner}</span>
+                      <span className="font-mono font-semibold ink-1">{bay.vehicle.plate}</span>
+                      <span className="hidden sm:inline ink-muted">{bay.vehicle.owner}</span>
                     </div>
                     <button
                       type="button"
                       disabled={emergencyLock || lift.running}
                       onClick={() => dispatchRetrieve(bay.id)}
-                      className="rounded-lg bg-blue-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-blue-800 disabled:opacity-40"
+                      className="cta-solid rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40"
                     >
                       {isOperator ? 'Dispatch' : 'Retrieve'}
                     </button>
@@ -219,21 +303,20 @@ export default function OverviewView() {
                 {quickReserved.map((bay) => (
                   <div
                     key={bay.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5"
+                    className="state-reserved flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm"
                   >
-                    <div className="min-w-0">
-                      <span className="font-mono text-xs font-extrabold text-amber-950">
-                        {bay.reservation.plate}
+                    <div className="flex items-center gap-3">
+                      <span className="rounded-lg bg-amber-400/25 px-2.5 py-0.5 font-mono text-xs font-semibold">
+                        {bay.id}
                       </span>
-                      <span className="ml-2 rounded bg-amber-200 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-950">
-                        {bay.id} · Booked
-                      </span>
+                      <span className="font-mono font-semibold ink-1">{bay.reservation.plate}</span>
+                      <span className="font-mono text-xs">RESERVED</span>
                     </div>
                     <button
                       type="button"
                       disabled={emergencyLock || lift.running}
                       onClick={() => checkInReservation(bay.id)}
-                      className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-40"
+                      className="rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-40"
                     >
                       Check-In
                     </button>
@@ -245,246 +328,113 @@ export default function OverviewView() {
         )}
       </section>
 
-      {/* Role-Specific Action Deck */}
-      {isOperator ? (
-        <div className="grid gap-5 lg:grid-cols-12">
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-7 hc-card">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-base font-extrabold text-slate-900 hc-ink">Tower Status Breakdown</h2>
-                <p className="text-xs text-slate-500 hc-text-muted">Real-time bay state counts across Levels 1–6</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setView('bays')}
-                className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:underline"
-              >
-                Manage Bays <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {[
-                { label: 'Open', value: metrics.open, status: 'available' },
-                { label: 'Occupied', value: metrics.occupied, status: 'occupied' },
-                { label: 'Reserved', value: metrics.reserved, status: 'reserved' },
-                { label: 'Service Lock', value: metrics.maintenance, status: 'maintenance' },
-              ].map((cell) => (
-                <div
-                  key={cell.label}
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 hc-subtle"
+      {/* Workflows Bento + Activity Feed */}
+      <div className="grid gap-4 lg:grid-cols-12 items-stretch">
+        <div className="flex flex-col gap-4 lg:col-span-5">
+          <div className="grid flex-1 grid-cols-2 gap-3">
+            {cards.map((c) => {
+              const Icon = c.icon;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setView(c.id)}
+                  className="glass-panel glass-hover group flex h-full flex-col justify-between rounded-2xl p-5 text-left min-h-[136px]"
                 >
-                  <StatusBadge status={cell.status} compact />
-                  <div className="mt-2 font-mono text-2xl font-extrabold text-slate-900 hc-ink">
-                    {cell.value}
+                  <div className="flex items-center justify-between">
+                    <div className="btn-ghost flex h-10 w-10 items-center justify-center rounded-xl">
+                      <Icon className={`h-5 w-5 ${c.accent}`} />
+                    </div>
+                    <ArrowUpRight className="h-4 w-4 ink-dim transition" />
+                  </div>
+                  <div className="mt-4">
+                    <div className="text-[15px] font-semibold ink-1">{c.title}</div>
+                    <div className="mt-1 text-xs ink-muted">{c.sub}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {!isOperator && activeTicket && (() => {
+            const ticketBay = bays.find(
+              (b) => b.status === 'occupied' && b.vehicle?.plate === activeTicket.plate
+            );
+            const liveInv = ticketBay?.vehicle ? computeParkingInvoice(ticketBay.vehicle, nowMs) : null;
+            return (
+              <div className="glass-panel pass-shimmer rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-1.5 font-mono text-xs uppercase tracking-wider txt-open">
+                      <Ticket className="h-3.5 w-3.5" /> Latest Ticket · {activeTicket.ticketId}
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-semibold ink-1">{activeTicket.plate}</div>
+                  </div>
+                  <div className="state-occupied rounded-xl border px-3.5 py-2 font-mono text-sm font-semibold">
+                    {activeTicket.bayId}
                   </div>
                 </div>
-              ))}
-            </div>
-
-            <div className="mt-5 flex flex-wrap gap-2.5 border-t border-slate-100 pt-4">
-              <button
-                type="button"
-                onClick={() => setView('shaft')}
-                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
-              >
-                <ArrowUpDown className="h-4 w-4" /> Open Lift Console
-              </button>
-              <button
-                type="button"
-                onClick={() => setView('bays')}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 hover:bg-slate-50"
-              >
-                <Wrench className="h-4 w-4" /> Relocate / Maintenance
-              </button>
-              <button
-                type="button"
-                onClick={() => setView('safety')}
-                className="inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-700 hover:bg-red-100"
-              >
-                <ShieldAlert className="h-4 w-4" /> Diagnostics
-              </button>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-5 hc-card">
-            <h2 className="text-base font-extrabold text-slate-900 hc-ink">Quick Carrier Commands</h2>
-            <p className="text-xs text-slate-500 hc-text-muted">Direct manual hoist position controls</p>
-            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs hc-subtle">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500">Current Level</span>
-                <span className="font-bold text-blue-700">
-                  {lift.currentLevel === 0 ? 'Ground Bay G' : `Level ${lift.currentLevel}`}
-                </span>
+                {liveInv && (
+                  <div className="glass-inset flex items-center justify-between rounded-xl px-3.5 py-2 font-mono text-xs tabular">
+                    <span className="inline-flex items-center gap-1.5 ink-muted">
+                      <Clock className="h-3.5 w-3.5 txt-occ" />
+                      {formatTimer(liveInv.elapsedMs)}
+                    </span>
+                    <span className="font-semibold txt-open">
+                      {formatCurrency(liveInv.total)} ({liveInv.billableHours}h)
+                    </span>
+                  </div>
+                )}
               </div>
-              <p className="mt-1.5 text-[11px] text-slate-600 hc-text-muted">{lift.statusText}</p>
-            </div>
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                disabled={emergencyLock}
-                onClick={() => jogLift('up')}
-                className="rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-bold text-slate-800 hover:border-blue-400 hover:text-blue-700 disabled:opacity-40"
-              >
-                Send L6
-              </button>
-              <button
-                type="button"
-                disabled={emergencyLock}
-                onClick={() => jogLift('home')}
-                className="rounded-xl bg-blue-700 py-2.5 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-40"
-              >
-                Home G
-              </button>
-              <button
-                type="button"
-                disabled={emergencyLock}
-                onClick={() => jogLift('down')}
-                className="rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-bold text-slate-800 hover:border-blue-400 hover:text-blue-700 disabled:opacity-40"
-              >
-                Send G
-              </button>
-            </div>
-          </div>
+            );
+          })()}
         </div>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-3">
-          <button
-            type="button"
-            onClick={() => setView('checkin')}
-            className="group rounded-2xl border-2 border-blue-700 bg-blue-700 p-6 text-left text-white shadow-sm transition hover:bg-blue-800"
-          >
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/15">
-              <PlusCircle className="h-6 w-6" />
-            </div>
-            <h2 className="mt-4 text-lg font-extrabold">Check-In Vehicle</h2>
-            <p className="mt-1 text-xs text-blue-100">
-              Auto-check dimensions, assign the lowest compatible bay, and watch the lift stack it.
-            </p>
-            <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold">
-              Start Check-In <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
-            </div>
-          </button>
 
-          <button
-            type="button"
-            onClick={() => setView('bays')}
-            className="group rounded-2xl border border-slate-200 bg-white p-6 text-left transition hover:border-blue-400 hc-card"
-          >
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
-              <Grid className="h-6 w-6" />
-            </div>
-            <h2 className="mt-4 text-lg font-extrabold text-slate-900 hc-ink">Browse & Reserve</h2>
-            <p className="mt-1 text-xs text-slate-500 hc-text-muted">
-              Inspect all 18 bays, check SUV/EV limits, and reserve a slot for upcoming arrival.
-            </p>
-            <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-blue-700">
-              Open Bay Matrix <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setView('retrieve')}
-            className="group rounded-2xl border border-slate-200 bg-white p-6 text-left transition hover:border-slate-900 hc-card"
-          >
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-              <LogOut className="h-6 w-6" />
-            </div>
-            <h2 className="mt-4 text-lg font-extrabold text-slate-900 hc-ink">Retrieve & Exit</h2>
-            <p className="mt-1 text-xs text-slate-500 hc-text-muted">
-              Find your car by plate or ticket, preview charges first, and bring it to Ground Bay G.
-            </p>
-            <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-              Find Vehicle <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
-            </div>
-          </button>
-        </div>
-      )}
-
-      {/* Active Ticket + Recent Activity Feed */}
-      <div className="grid gap-5 lg:grid-cols-12">
-        {!isOperator && activeTicket && (
-          <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-6 lg:col-span-4 hc-card">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-700">
-              <Ticket className="h-4 w-4" /> Latest Parking Ticket
-            </div>
-            <div className="mt-3 font-mono text-2xl font-extrabold text-slate-900 hc-ink">
-              {activeTicket.ticketId}
-            </div>
-            <div className="mt-3 space-y-1.5 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Plate</span>
-                <span className="font-mono font-bold text-slate-900 hc-ink">{activeTicket.plate}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Assigned Bay</span>
-                <span className="font-mono font-bold text-blue-700">{activeTicket.bayId}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Issued At</span>
-                <span className="font-mono font-semibold text-slate-700 hc-text-muted">{activeTicket.issuedAt}</span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setView('retrieve')}
-              className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-700 py-2 text-xs font-bold text-white hover:bg-blue-800"
-            >
-              <CarFront className="h-3.5 w-3.5" /> Go to Retrieval
-            </button>
-          </div>
-        )}
-
-        <div
-          className={`rounded-2xl border border-slate-200 bg-white p-6 hc-card ${
-            !isOperator && activeTicket ? 'lg:col-span-8' : 'lg:col-span-12'
-          }`}
-        >
-          <div className="flex items-center justify-between">
+        <section className="glass-panel flex flex-col rounded-3xl p-6 lg:col-span-7">
+          <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-base font-extrabold text-slate-900 hc-ink">Recent Tower Movements</h2>
-              <p className="text-xs text-slate-500 hc-text-muted">Latest arrivals, bookings, relocations, and exits</p>
+              <h2 className="text-base font-semibold ink-1">Live Activity Feed</h2>
+              <p className="text-xs ink-muted">Recent arrivals, relocations, bookings &amp; exits</p>
             </div>
             <button
               type="button"
               onClick={() => setView('activity')}
-              className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:underline"
+              className="font-mono text-xs txt-occ hover:underline"
             >
-              Full Log <ArrowRight className="h-3.5 w-3.5" />
+              View all →
             </button>
           </div>
 
-          <div className="mt-4 divide-y divide-slate-100">
+          <div className="hairline-divide flex flex-1 flex-col justify-between">
             {recentLogs.map((row) => (
-              <div key={row.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
-                <div className="flex min-w-0 items-center gap-3">
+              <div key={row.id} className="flex items-center justify-between gap-3 py-3 text-sm tabular">
+                <div className="flex items-center gap-3 min-w-0">
                   <span
-                    className={`rounded-md px-2 py-0.5 font-bold ${
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] uppercase font-medium ${
                       row.event === 'Parked'
-                        ? 'bg-emerald-50 text-emerald-800'
+                        ? 'state-open'
                         : row.event === 'Exited'
-                          ? 'bg-blue-50 text-blue-800'
+                          ? 'state-ev'
                           : row.event === 'Reserved'
-                            ? 'bg-amber-50 text-amber-800'
-                            : 'bg-slate-100 text-slate-700'
+                            ? 'state-reserved'
+                            : 'state-occupied'
                     }`}
                   >
                     {row.event}
                   </span>
-                  <span className="font-mono font-bold text-slate-900 hc-ink">{row.plate}</span>
-                  <span className="hidden truncate font-mono text-slate-500 sm:inline">{row.bayId}</span>
+                  <span className="font-mono font-medium ink-1 truncate">{row.plate}</span>
+                  <span className="hidden sm:inline font-mono text-xs ink-muted">{row.bayId}</span>
                 </div>
-                <div className="flex shrink-0 items-center gap-3 font-mono text-[11px]">
+                <div className="flex items-center gap-3 shrink-0 font-mono text-xs">
                   {row.amount != null && (
-                    <span className="font-bold text-emerald-700">{formatCurrency(row.amount)}</span>
+                    <span className="txt-open font-semibold">{formatCurrency(row.amount)}</span>
                   )}
-                  <span className="text-slate-400">{row.timestamp}</span>
+                  <span className="ink-dim">{row.timestamp}</span>
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );
